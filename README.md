@@ -1,1 +1,59 @@
-# BIBLESACHEL-backend
+# BIBLESECHEL Backend
+
+Spring Boot 4.2 / Java 21 backend for BIBLESECHEL. It follows the MEETZIO
+reference backend and reuses its Cognito user pool by default.
+
+## Run locally
+
+```sh
+export JAVA_HOME=$(/usr/libexec/java_home -v 21)
+mvn spring-boot:run
+```
+
+The backend runs at `http://localhost:8080`. Run `mvn test` for tests and
+open `GET /health` for a health check.
+
+## AWS Cognito
+
+The default pool is the same public user pool as MEETZIO. The reference public
+app client ID is also the default for local compatibility; to give BIBLESECHEL
+its own client, create a **public app client without a client secret** in the
+same pool and override `COGNITO_CLIENT_ID`. The pool and client IDs are public
+identifiers, not secrets. The SDK uses anonymous credentials for the public
+authentication APIs; do not add AWS secret keys to the app.
+
+```sh
+export COGNITO_REGION=us-east-1
+export COGNITO_USER_POOL_ID=us-east-1_5gD7AlKE4
+export COGNITO_CLIENT_ID=your-biblesechel-public-app-client-id
+export CORS_ALLOWED_ORIGINS=http://localhost:8081,http://127.0.0.1:8081
+mvn spring-boot:run
+```
+
+Enable `ALLOW_USER_AUTH` and `ALLOW_REFRESH_TOKEN_AUTH`. Configure username,
+email and phone as sign-in identifiers and allow email/phone aliases.
+Configure email and phone verification, including AWS End User Messaging SMS
+if phone verification is needed. The pool must permit either contact attribute
+for sign-up; users choose email or phone, not both. The pool must also
+allow a username; when the screen supplies only email or phone, the backend
+generates a unique username and returns it to the client for verification.
+Google and Facebook buttons remain unconfigured; they are separate from
+email/phone/username sign-in and require configured Cognito identity providers
+and a Hosted UI integration. MFA challenges are not implemented.
+
+The API includes `POST /auth/signup`, `/auth/confirm-signup`,
+`/auth/resend-code`, `/auth/login`, `/auth/forgot-password`,
+`/auth/reset-password`, `/auth/refresh`, `/auth/logout`, `GET /auth/csrf`,
+`GET /auth/session`, and `GET /api/me` (Cognito access-token protected).
+Login accepts one of `email`, `phone` or `username` plus `password`.
+Sign-up accepts exactly one of `email` or `phone`, optional `username`, and `password`.
+Verification accepts `username` and a six-digit `code`. Reset accepts
+`username`, `code`, and a new `password`.
+
+POST requests require a CSRF token from `GET /auth/csrf` and its HTTP-only
+session cookie. Refresh tokens are never returned to the app; they are held
+server-side behind the HTTP-only `biblesechel_session` cookie. The in-memory
+session store is for local development; use shared persistent storage for
+multiple production instances. The `prod` profile enables secure cookies;
+use HTTPS and same-site deployment. Configure edge rate limiting and a WAF
+before exposing authentication publicly.
