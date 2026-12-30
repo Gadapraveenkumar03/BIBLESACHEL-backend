@@ -19,6 +19,7 @@ public final class AuthModels {
             @NotBlank @Pattern(regexp = "[0-9]{6}") String code,
             @NotBlank @Size(min = 8, max = 256) String password) {}
     public record RefreshRequest(@Size(max = 8192) String refreshToken) {}
+    public record AppleLoginRequest(@NotBlank @Size(max = 8192) String identityToken) {}
     public record SignupResult(String username, boolean confirmed, String destination, String deliveryMedium) {}
     public record SessionResult(String accessToken, String idToken, @JsonIgnore String refreshToken, Integer expiresIn) {}
     public record ErrorResult(String code, String message) {}

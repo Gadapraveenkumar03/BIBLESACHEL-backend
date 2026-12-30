@@ -11,10 +11,12 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import com.biblesechel.backend.bible.BibleApiClient;
 
 import static com.biblesechel.backend.auth.AuthModels.*;
 import static java.util.Objects.requireNonNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -26,6 +28,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AuthControllerTest {
     @Autowired private MockMvc mvc;
     @MockitoBean private CognitoAuthService auth;
+    @MockitoBean private BibleApiClient bible;
+
+    @Test
+    void bibleProxyIsPublicWithoutCognitoAuthentication() throws Exception {
+        when(bible.get("/bibles")).thenReturn("{\"data\":[]}");
+        mvc.perform(get("/api/bible/bibles")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray());
+    }
 
     @Test
     void healthIsPublicAndMeRequiresAuthentication() throws Exception {
@@ -60,5 +70,24 @@ class AuthControllerTest {
         mvc.perform(get("/auth/session")).andExpect(status().isNoContent());
         mvc.perform(post("/auth/refresh").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("SESSION_EXPIRED"));
+    }
+
+    @Test
+    void appleLoginStartsASessionAndAccountDeletionClearsIt() throws Exception {
+        when(auth.loginWithApple("identity")).thenReturn(new SessionResult("access", "id", "refresh", 3600));
+        MvcResult login = mvc.perform(post("/auth/apple").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"identityToken\":\"identity\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.refreshToken").doesNotExist()).andReturn();
+        Cookie cookie = requireNonNull(login.getResponse().getCookie("biblesechel_session"));
+        when(auth.refresh("refresh")).thenReturn(new SessionResult("access", "id", "refresh", 3600));
+        mvc.perform(delete("/auth/account").with(csrf()).cookie(cookie)).andExpect(status().isNoContent());
+        verify(auth).deleteAccount("access");
+        mvc.perform(get("/auth/session").cookie(cookie)).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void accountDeletionRequiresAnActiveSession() throws Exception {
+        mvc.perform(delete("/auth/account").with(csrf())).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("SESSION_EXPIRED"));
     }
 }

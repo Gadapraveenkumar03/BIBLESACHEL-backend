@@ -51,10 +51,22 @@ public class AuthController {
     @PostMapping("/auth/login")
     public ResponseEntity<SessionResult> login(@Valid @RequestBody LoginRequest request,
             @CookieValue(name = COOKIE, required = false) String oldSession) {
-        SessionResult session = auth.login(request);
-        if (oldSession != null) sessions.remove(oldSession);
-        String id = session.refreshToken() == null ? null : sessions.create(session.refreshToken());
-        return ResponseEntity.ok().headers(cookie(id, false)).body(session);
+        return startSession(auth.login(request), oldSession);
+    }
+
+    @PostMapping("/auth/apple")
+    public ResponseEntity<SessionResult> apple(@Valid @RequestBody AppleLoginRequest request,
+            @CookieValue(name = COOKIE, required = false) String oldSession) {
+        return startSession(auth.loginWithApple(request.identityToken()), oldSession);
+    }
+
+    @DeleteMapping("/auth/account")
+    public ResponseEntity<Void> deleteAccount(@CookieValue(name = COOKIE, required = false) String sessionId) {
+        String token = sessions.get(sessionId);
+        if (token == null) throw new AuthException(HttpStatus.UNAUTHORIZED, "SESSION_EXPIRED", "Please log in again.");
+        auth.deleteAccount(auth.refresh(token).accessToken());
+        sessions.remove(sessionId);
+        return ResponseEntity.noContent().headers(cookie(null, true)).build();
     }
 
     @PostMapping("/auth/refresh")
@@ -90,6 +102,12 @@ public class AuthController {
     public Map<String, String> me(@AuthenticationPrincipal Jwt jwt) {
         if (jwt == null || jwt.getSubject() == null || jwt.getSubject().isBlank()) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Missing token subject");
         return Map.of("id", jwt.getSubject());
+    }
+
+    private ResponseEntity<SessionResult> startSession(SessionResult session, String oldSession) {
+        if (oldSession != null) sessions.remove(oldSession);
+        String id = session.refreshToken() == null ? null : sessions.create(session.refreshToken());
+        return ResponseEntity.ok().headers(cookie(id, false)).body(session);
     }
 
     private HttpHeaders cookie(String id, boolean clear) {

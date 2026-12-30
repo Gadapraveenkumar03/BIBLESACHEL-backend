@@ -16,7 +16,8 @@ import static org.mockito.Mockito.*;
 class CognitoAuthServiceTest {
     private final CognitoIdentityProviderClient client = mock(CognitoIdentityProviderClient.class);
     private final CognitoSettings settings = new CognitoSettings("us-east-1", "pool", "client", 5, false);
-    private final CognitoAuthService service = new CognitoAuthService(client, settings);
+    private final AppleTokenVerifier apple = mock(AppleTokenVerifier.class);
+    private final CognitoAuthService service = new CognitoAuthService(client, settings, apple);
 
     @Test
     void signupSupportsEitherContactAndGeneratesAUsername() {
@@ -81,5 +82,38 @@ class CognitoAuthServiceTest {
         ArgumentCaptor<InitiateAuthRequest> refresh = ArgumentCaptor.forClass(InitiateAuthRequest.class);
         verify(client).initiateAuth(refresh.capture());
         assertThat(refresh.getValue().authParameters()).isEqualTo(Map.of("REFRESH_TOKEN", "old"));
+    }
+
+    @Test
+    void appleLoginCreatesOrReusesTheUserWithAFreshPasswordThenSignsIn() {
+        when(apple.subject("identity-token")).thenReturn("001234.abcd");
+        when(client.adminCreateUser(any(AdminCreateUserRequest.class))).thenThrow(UsernameExistsException.builder().build());
+        when(client.initiateAuth(any(InitiateAuthRequest.class))).thenReturn(InitiateAuthResponse.builder()
+                .authenticationResult(AuthenticationResultType.builder().accessToken("access").idToken("id").refreshToken("refresh").expiresIn(60).build()).build());
+        SessionResult session = service.loginWithApple("identity-token");
+        assertThat(session.refreshToken()).isEqualTo("refresh");
+        ArgumentCaptor<AdminSetUserPasswordRequest> password = ArgumentCaptor.forClass(AdminSetUserPasswordRequest.class);
+        verify(client).adminSetUserPassword(password.capture());
+        assertThat(password.getValue().username()).isEqualTo("apple_001234.abcd");
+        assertThat(password.getValue().permanent()).isTrue();
+        ArgumentCaptor<InitiateAuthRequest> login = ArgumentCaptor.forClass(InitiateAuthRequest.class);
+        verify(client).initiateAuth(login.capture());
+        assertThat(login.getValue().authParameters()).containsEntry("PASSWORD", password.getValue().password());
+    }
+
+    @Test
+    void appleLoginRejectsUnverifiedTokensBeforeTouchingCognito() {
+        when(apple.subject("bad-token")).thenThrow(new AuthException(HttpStatus.UNAUTHORIZED, "INVALID_APPLE_TOKEN", "nope"));
+        assertThatThrownBy(() -> service.loginWithApple("bad-token"))
+                .isInstanceOfSatisfying(AuthException.class, e -> assertThat(e.code()).isEqualTo("INVALID_APPLE_TOKEN"));
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void deleteAccountUsesTheSessionAccessToken() {
+        service.deleteAccount("access");
+        ArgumentCaptor<DeleteUserRequest> delete = ArgumentCaptor.forClass(DeleteUserRequest.class);
+        verify(client).deleteUser(delete.capture());
+        assertThat(delete.getValue().accessToken()).isEqualTo("access");
     }
 }

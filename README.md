@@ -1,5 +1,16 @@
 # BIBLESECHEL Backend
 
+## API.Bible
+
+Set `API_BIBLE_KEY` in the backend environment (or an ignored
+`src/main/resources/application-local.properties` file), then restart Spring.
+The key is never sent to Expo. The proxy is available at `/api/bible/**`
+and forwards only Bible listing/content endpoints to `https://rest.api.bible/v1`.
+The frontend defaults to BSB (`bba9f40183526463-01`) when the key has access.
+API.Bible may require a separate plan/license for other translations; the
+app lists only those returned for your key. The web app reports FUMS usage
+using the official tracker; native-only apps are exempt.
+
 Spring Boot 4.2 / Java 21 backend for BIBLESECHEL. It follows the MEETZIO
 reference backend and reuses its Cognito user pool by default.
 
@@ -42,13 +53,30 @@ email/phone/username sign-in and require configured Cognito identity providers
 and a Hosted UI integration. MFA challenges are not implemented.
 
 The API includes `POST /auth/signup`, `/auth/confirm-signup`,
-`/auth/resend-code`, `/auth/login`, `/auth/forgot-password`,
+`/auth/resend-code`, `/auth/login`, `/auth/apple`, `/auth/forgot-password`,
 `/auth/reset-password`, `/auth/refresh`, `/auth/logout`, `GET /auth/csrf`,
-`GET /auth/session`, and `GET /api/me` (Cognito access-token protected).
+`GET /auth/session`, `DELETE /auth/account`, and `GET /api/me` (Cognito access-token protected).
 Login accepts one of `email`, `phone` or `username` plus `password`.
 Sign-up accepts exactly one of `email` or `phone`, optional `username`, and `password`.
 Verification accepts `username` and a six-digit `code`. Reset accepts
 `username`, `code`, and a new `password`.
+
+Sign in with Apple: `POST /auth/apple` accepts the Apple `identityToken`. The
+backend verifies its signature, issuer (`https://appleid.apple.com`), audience
+(`APPLE_AUDIENCE`, default `com.biblesechel.app`), and expiry. It then maps the
+Apple subject to a Cognito user named `apple_<sub>`, creates the user if needed,
+rotates a random permanent password with `AdminSetUserPassword`, and signs in
+through the normal password flow. This needs the server's AWS credentials
+(default provider chain, for example an Elastic Beanstalk instance role) with
+`cognito-idp:AdminCreateUser` and `cognito-idp:AdminSetUserPassword` on the pool.
+The pool must not require an email attribute for these users. Apple sign-in
+also needs the `Sign in with Apple` capability on the iOS App ID.
+
+Account deletion: `DELETE /auth/account` uses the session's access token to call
+Cognito `DeleteUser`, then clears the session cookie. It needs no admin
+permission. Apple requires revoking Sign in with Apple tokens on deletion; this
+backend does not do that yet, because it needs an Apple `.p8` key, Team ID, and
+Key ID.
 
 POST requests require a CSRF token from `GET /auth/csrf` and its HTTP-only
 session cookie. Refresh tokens are never returned to the app; they are held

@@ -1,6 +1,8 @@
 package com.biblesechel.backend.auth;
 
+import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -10,6 +12,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
+import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
 import software.amazon.awssdk.services.cognitoidentityprovider.CognitoIdentityProviderClient;
 import software.amazon.awssdk.services.cognitoidentityprovider.model.*;
 
@@ -21,12 +26,16 @@ public class CognitoAuthService {
     private static final Pattern EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
     private static final Pattern PHONE = Pattern.compile("^\\+[1-9][0-9]{6,14}$");
     private static final Pattern USERNAME = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]{2,39}");
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final AwsCredentialsProvider ADMIN_CREDENTIALS = DefaultCredentialsProvider.create();
     private final CognitoIdentityProviderClient client;
     private final CognitoSettings settings;
+    private final AppleTokenVerifier apple;
 
-    public CognitoAuthService(CognitoIdentityProviderClient client, CognitoSettings settings) {
+    public CognitoAuthService(CognitoIdentityProviderClient client, CognitoSettings settings, AppleTokenVerifier apple) {
         this.client = client;
         this.settings = settings;
+        this.apple = apple;
     }
 
     public SignupResult signup(SignupRequest request) {
@@ -70,20 +79,43 @@ public class CognitoAuthService {
         if (phone != null && !PHONE.matcher(normalizePhone(phone)).matches()) throw invalid("Enter a valid phone number.");
         if (username != null && !USERNAME.matcher(username).matches()) throw invalid("Enter a valid username.");
         String identifier = email != null ? email : phone != null ? normalizePhone(phone) : username;
-        return call(() -> {
-            var response = client.initiateAuth(InitiateAuthRequest.builder().clientId(settings.clientId()).authFlow(AuthFlowType.USER_AUTH)
-                    .authParameters(Map.of("USERNAME", identifier, "PREFERRED_CHALLENGE", "PASSWORD", "PASSWORD", request.password())).build());
-            if (response.authenticationResult() != null) return session(response.authenticationResult(), null);
-            if (response.challengeName() == ChallengeNameType.SELECT_CHALLENGE && response.availableChallenges() != null
-                    && response.availableChallenges().contains(ChallengeNameType.PASSWORD)) {
-                var challenge = client.respondToAuthChallenge(RespondToAuthChallengeRequest.builder().clientId(settings.clientId())
-                        .challengeName(ChallengeNameType.PASSWORD).session(response.session())
-                        .challengeResponses(Map.of("USERNAME", identifier, "PASSWORD", request.password())).build());
-                if (challenge.authenticationResult() != null) return session(challenge.authenticationResult(), null);
+        return call(() -> authenticate(identifier, request.password()));
+    }
+
+    public SessionResult loginWithApple(String identityToken) {
+        String username = "apple_" + apple.subject(identityToken);
+        String password = randomPassword();
+        call(() -> {
+            try {
+                client.adminCreateUser(AdminCreateUserRequest.builder().userPoolId(settings.userPoolId()).username(username)
+                        .messageAction(MessageActionType.SUPPRESS).overrideConfiguration(adminOverride()).build());
+            } catch (UsernameExistsException ignored) {
+                // Returning Apple user: the account already exists, so only the password is rotated below.
             }
-            throw new AuthException(HttpStatus.CONFLICT, "ADDITIONAL_AUTH_REQUIRED",
-                    "Additional sign-in verification is required and is not available in this app yet.");
+            client.adminSetUserPassword(AdminSetUserPasswordRequest.builder().userPoolId(settings.userPoolId()).username(username)
+                    .password(password).permanent(true).overrideConfiguration(adminOverride()).build());
+            return null;
         });
+        return call(() -> authenticate(username, password));
+    }
+
+    public void deleteAccount(String accessToken) {
+        call(() -> { client.deleteUser(DeleteUserRequest.builder().accessToken(accessToken).build()); return null; });
+    }
+
+    private SessionResult authenticate(String identifier, String password) {
+        var response = client.initiateAuth(InitiateAuthRequest.builder().clientId(settings.clientId()).authFlow(AuthFlowType.USER_AUTH)
+                .authParameters(Map.of("USERNAME", identifier, "PREFERRED_CHALLENGE", "PASSWORD", "PASSWORD", password)).build());
+        if (response.authenticationResult() != null) return session(response.authenticationResult(), null);
+        if (response.challengeName() == ChallengeNameType.SELECT_CHALLENGE && response.availableChallenges() != null
+                && response.availableChallenges().contains(ChallengeNameType.PASSWORD)) {
+            var challenge = client.respondToAuthChallenge(RespondToAuthChallengeRequest.builder().clientId(settings.clientId())
+                    .challengeName(ChallengeNameType.PASSWORD).session(response.session())
+                    .challengeResponses(Map.of("USERNAME", identifier, "PASSWORD", password)).build());
+            if (challenge.authenticationResult() != null) return session(challenge.authenticationResult(), null);
+        }
+        throw new AuthException(HttpStatus.CONFLICT, "ADDITIONAL_AUTH_REQUIRED",
+                "Additional sign-in verification is required and is not available in this app yet.");
     }
 
     public SignupResult forgot(UsernameRequest request) {
@@ -137,6 +169,16 @@ public class CognitoAuthService {
         if (exception instanceof LimitExceededException || exception instanceof TooManyRequestsException) return new AuthException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", "Too many attempts. Please try again later.");
         log.warn("Cognito authentication request failed with {}", exception.awsErrorDetails() == null ? exception.getClass().getSimpleName() : exception.awsErrorDetails().errorCode());
         return new AuthException(HttpStatus.BAD_GATEWAY, "AUTH_SERVICE_ERROR", "Authentication is temporarily unavailable. Please try again.");
+    }
+
+    private AwsRequestOverrideConfiguration adminOverride() {
+        return AwsRequestOverrideConfiguration.builder().credentialsProvider(ADMIN_CREDENTIALS).build();
+    }
+
+    private String randomPassword() {
+        byte[] bytes = new byte[24];
+        RANDOM.nextBytes(bytes);
+        return "Aa1!" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     private AuthException invalid(String message) { return new AuthException(HttpStatus.BAD_REQUEST, "INVALID_INPUT", message); }
