@@ -1,0 +1,84 @@
+name: Backend build and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build and test
+        run: mvn --batch-mode --no-transfer-progress clean verify
+      - name: Package Elastic Beanstalk bundle
+        run: |
+          mkdir bundle
+          cp Procfile target/backend-0.0.1-SNAPSHOT.jar bundle/
+          cd bundle
+          zip ../biblesechel-eb.zip Procfile backend-0.0.1-SNAPSHOT.jar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beanstalk-bundle
+          path: biblesechel-eb.zip
+          if-no-files-found: error
+
+  deploy-dev:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: beanstalk-development
+      cancel-in-progress: false
+    env:
+      AWS_REGION: us-east-1
+      EB_APPLICATION: biblesachel-backend
+      EB_ENVIRONMENT: Biblesachel-backend-env
+      EB_BUCKET: ${{ vars.EB_DEPLOY_BUCKET }}
+      VERSION_LABEL: github-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: beanstalk-bundle
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Upload and deploy
+        run: |
+          set -euo pipefail
+          : "${EB_BUCKET:?Set the EB_DEPLOY_BUCKET repository variable}"
+          key="github-actions/${VERSION_LABEL}.zip"
+          aws s3 cp biblesechel-eb.zip "s3://${EB_BUCKET}/${key}"
+          aws elasticbeanstalk create-application-version \
+            --application-name "$EB_APPLICATION" \
+            --version-label "$VERSION_LABEL" \
+            --source-bundle "S3Bucket=${EB_BUCKET},S3Key=${key}"
+          aws elasticbeanstalk update-environment \
+            --environment-name "$EB_ENVIRONMENT" \
+            --version-label "$VERSION_LABEL"
+          aws elasticbeanstalk wait environment-updated --environment-names "$EB_ENVIRONMENT"
+          deployed="$(aws elasticbeanstalk describe-environments \
+            --environment-names "$EB_ENVIRONMENT" \
+            --query 'Environments[0].VersionLabel' --output text)"
+          test "$deployed" = "$VERSION_LABEL"
+      - name: Check health endpoint
+        run: |
+          curl --fail --silent --show-error --retry 12 --retry-delay 5 \
+            --retry-all-errors --max-time 10 \
+            http://biblesachel-backend-env.eba-eem3byt2.us-east-1.elasticbeanstalk.com/health

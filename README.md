@@ -43,6 +43,32 @@ HTTPS. Each environment needs its own instance role with the Cognito admin
 permissions listed under AWS Cognito. Run one instance per environment until
 sessions move to shared storage.
 
+## GitHub Actions deployment
+
+`.github/workflows/backend.yml` tests pull requests and builds and deploys
+pushes to `main` to the existing `Biblesachel-backend-env` development
+environment in `us-east-1`. The deployment bundle runs the app on port 5000;
+keep Elastic Beanstalk's `PORT` property set to `5000`. Configure HTTPS before
+using real credentials. Do not deploy production from this workflow.
+
+Before pushing, create a GitHub Actions OIDC IAM role in the AWS account. Its
+trust policy must require audience `sts.amazonaws.com` and subject
+`repo:Gadapraveenkumar03/BIBLESACHEL-backend:ref:refs/heads/main`. Grant the
+role permission to upload and read objects under `github-actions/` in the
+deployment bucket (`s3:PutObject`, `s3:GetObject`, and
+`s3:AbortMultipartUpload`) and to call `elasticbeanstalk:CreateApplicationVersion`,
+`elasticbeanstalk:UpdateEnvironment`, and
+`elasticbeanstalk:DescribeEnvironments` for this application/environment.
+The deployment bucket must be in `us-east-1` and readable by Elastic Beanstalk.
+See the [GitHub OIDC setup guide](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws).
+
+In the GitHub repository's **Settings → Secrets and variables → Actions →
+Variables**, add `AWS_DEPLOY_ROLE_ARN` with the role ARN and `EB_DEPLOY_BUCKET`
+with the bucket name. The existing Elastic Beanstalk bucket can be used if the
+role and bucket policy permit it. The role is separate from the application's
+EC2 instance profile. Commit `application-dev.properties` along with the
+workflow so the development profile is included in future builds.
+
 ## AWS Cognito
 
 The default pool is the same public user pool as MEETZIO. The reference public
