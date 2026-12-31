@@ -24,6 +24,25 @@ mvn spring-boot:run
 The backend runs at `http://localhost:8080`. Run `mvn test` for tests and
 open `GET /health` for a health check.
 
+## Environments
+
+Two Elastic Beanstalk environments, each with its own Spring profile and
+Cognito user pool so dev test accounts never mix with real users:
+
+| Setting | `biblesechel-dev` | `biblesechel-prod` |
+| --- | --- | --- |
+| `SPRING_PROFILES_ACTIVE` | `dev` | `prod` |
+| `COGNITO_USER_POOL_ID` | dev pool ID | prod pool ID |
+| `COGNITO_CLIENT_ID` | dev app client ID | prod app client ID |
+| `CORS_ALLOWED_ORIGINS` | only if a web frontend exists | same |
+| `COGNITO_COOKIE_SECURE` | `false` | `true` once HTTPS is live |
+
+The `dev` profile (`application-dev.properties`) keeps cookies non-secure for
+plain HTTP testing. The `prod` profile (`application-prod.properties`) requires
+HTTPS. Each environment needs its own instance role with the Cognito admin
+permissions listed under AWS Cognito. Run one instance per environment until
+sessions move to shared storage.
+
 ## AWS Cognito
 
 The default pool is the same public user pool as MEETZIO. The reference public
