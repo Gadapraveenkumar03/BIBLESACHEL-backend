@@ -1,10 +1,10 @@
-name: Backend build and deploy
+name: Backend development
 
 on:
   push:
-    branches: [main]
+    branches: [Develop, main]
   pull_request:
-    branches: [main]
+    branches: [Develop, main]
   workflow_dispatch:
 
 permissions:
@@ -35,7 +35,7 @@ jobs:
           if-no-files-found: error
 
   deploy-dev:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/Develop'
     needs: build
     runs-on: ubuntu-latest
     permissions:
