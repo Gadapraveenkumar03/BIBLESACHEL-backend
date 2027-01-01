@@ -2,6 +2,8 @@ package com.biblesechel.backend.auth;
 
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.http.Cookie;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.RequestDispatcher;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -42,6 +44,16 @@ class AuthControllerTest {
         mvc.perform(get("/health")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
         mvc.perform(get("/api/me")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/me").with(jwt().jwt(jwt -> jwt.subject("person")))).andExpect(status().isOk()).andExpect(jsonPath("$.id").value("person"));
+    }
+
+    @Test
+    void errorDispatchPreservesStatusWithoutMakingErrorEndpointPublic() throws Exception {
+        mvc.perform(get("/error")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/error").with(request -> {
+            request.setDispatcherType(DispatcherType.ERROR);
+            request.setAttribute(RequestDispatcher.ERROR_STATUS_CODE, 502);
+            return request;
+        })).andExpect(status().isBadGateway());
     }
 
     @Test

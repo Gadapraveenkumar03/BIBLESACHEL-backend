@@ -1,5 +1,6 @@
 package com.biblesechel.backend.auth;
 
+import jakarta.servlet.DispatcherType;
 import java.util.Arrays;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,7 +35,8 @@ public class AuthConfiguration {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtDecoder jwtDecoder) {
         return http.cors(Customizer.withDefaults())
-                .authorizeHttpRequests(auth -> auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                .authorizeHttpRequests(auth -> auth.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/health", "/auth/**").permitAll()
                         .requestMatchers(request -> request.getRequestURI().startsWith("/api/bible/")).permitAll()
                         .anyRequest().authenticated())
