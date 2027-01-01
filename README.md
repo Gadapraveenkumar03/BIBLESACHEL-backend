@@ -45,16 +45,22 @@ sessions move to shared storage.
 
 ## GitHub Actions deployment
 
-`.github/workflows/backend.yml` tests pull requests and builds and deploys
-pushes to `main` to the existing `Biblesachel-backend-env` development
-environment in `us-east-1`. The deployment bundle runs the app on port 5000;
-keep Elastic Beanstalk's `PORT` property set to `5000`. Configure HTTPS before
-using real credentials. Do not deploy production from this workflow.
+`.github/workflows/backend.yml` is the development workflow. It tests pull
+requests targeting `Develop` or `main`; pushes to `Develop` deploy to the
+existing `Biblesachel-backend-env` development environment in `us-east-1`.
+Pushes to `main` build but do not deploy.
+
+`.github/workflows/backend-production.yml` is a separate manual workflow. It
+only accepts `main` and requires a separately configured production
+environment. Both workflows package the app for port 5000; set Elastic
+Beanstalk's `PORT` property to `5000`. Configure HTTPS before using real
+credentials.
 
 Before pushing, create a GitHub Actions OIDC IAM role in the AWS account. Its
 trust policy must require audience `sts.amazonaws.com` and subject
-`repo:Gadapraveenkumar03/BIBLESACHEL-backend:ref:refs/heads/main`. Grant the
-role permission to upload and read objects under `github-actions/` in the
+`repo:Gadapraveenkumar03/BIBLESACHEL-backend:ref:refs/heads/Develop`. Update any
+existing trust policy that only permits `main` before deploying from `Develop`.
+Grant the role permission to upload and read objects under `github-actions/` in the
 deployment bucket (`s3:PutObject`, `s3:GetObject`, and
 `s3:AbortMultipartUpload`) and to call `elasticbeanstalk:CreateApplicationVersion`,
 `elasticbeanstalk:UpdateEnvironment`, and
@@ -68,6 +74,22 @@ with the bucket name. The existing Elastic Beanstalk bucket can be used if the
 role and bucket policy permit it. The role is separate from the application's
 EC2 instance profile. Commit `application-dev.properties` along with the
 workflow so the development profile is included in future builds.
+
+Before using the production workflow, create a separate Elastic Beanstalk
+environment and HTTPS endpoint, and configure its production profile, API key,
+and separate Cognito pool. In GitHub **Settings → Environments**, create
+`production`, enable required reviewers, and restrict deployments to `main`.
+The workflow cannot enable those protection rules itself; without them a
+manually started deployment does not require approval. Add these environment
+variables: `PROD_EB_APPLICATION`, `PROD_EB_ENVIRONMENT`,
+`PROD_EB_DEPLOY_BUCKET`, `PROD_AWS_DEPLOY_ROLE_ARN`, and `PROD_BACKEND_URL`
+(the HTTPS origin). Use a separate production deployment role with permissions
+limited to production resources. Its OIDC trust subject must be
+`repo:Gadapraveenkumar03/BIBLESACHEL-backend:environment:production`; the
+GitHub environment's branch restriction is needed because that subject does
+not identify the branch. Configure the reviewers and branch restriction before
+adding production credentials or running the workflow. GitHub's availability
+of required reviewers depends on the repository's plan and visibility.
 
 ## AWS Cognito
 
